@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKUP_KEY,
   CHARACTER_LIMIT,
   STORAGE_KEY,
   createNote,
@@ -7,6 +8,7 @@ import {
   formatNoteDate,
   highlightParts,
   loadNotes,
+  restoreNotes,
   saveNotes,
   tiltFor,
 } from "./notes";
@@ -62,6 +64,26 @@ describe("storage", () => {
     ]);
   });
 
+  it("keeps a copy of data it cannot read", () => {
+    const storage = memoryStorage({ [STORAGE_KEY]: "{truncated" });
+    expect(loadNotes(storage)).toBeNull();
+    expect(storage.getItem(BACKUP_KEY)).toBe("{truncated");
+  });
+
+  it("rejects timestamps a Date cannot represent", () => {
+    const storage = memoryStorage({
+      [STORAGE_KEY]: JSON.stringify({
+        notes: [
+          { id: "a", text: "x", createdAt: 1e20 },
+          { id: "b", text: "y", createdAt: 5, updatedAt: 1e20 },
+        ],
+      }),
+    });
+    expect(loadNotes(storage)).toEqual([
+      { id: "b", text: "y", createdAt: 5, updatedAt: 5, color: "yellow" },
+    ]);
+  });
+
   it("reports failure when the browser refuses to store", () => {
     const blocked = {
       getItem: () => {
@@ -96,6 +118,44 @@ describe("search", () => {
       { text: " and ", match: false },
       { text: "milk", match: true },
     ]);
+  });
+});
+
+describe("highlightParts edge cases", () => {
+  it("keeps offsets right when lowercasing changes the length", () => {
+    expect(highlightParts("İstanbul trip", "trip")).toEqual([
+      { text: "İstanbul ", match: false },
+      { text: "trip", match: true },
+    ]);
+  });
+
+  it("treats regex characters as plain text", () => {
+    expect(highlightParts("cost (USD)", "(usd)")).toEqual([
+      { text: "cost ", match: false },
+      { text: "(USD)", match: true },
+    ]);
+  });
+});
+
+describe("restoreNotes", () => {
+  const note = (id) => ({ id, text: id, color: "yellow", createdAt: 1, updatedAt: 1 });
+  const ids = (list) => list.map((item) => item.id).join("");
+
+  it("puts a note back between its neighbours after the list changed", () => {
+    const board = [note("N"), note("A"), note("C")];
+    expect(ids(restoreNotes(board, [{ note: note("B"), beforeId: "C" }]))).toBe("NABC");
+  });
+
+  it("restores several deletions, including neighbours deleted together", () => {
+    const removed = [
+      { note: note("B"), beforeId: "C" },
+      { note: note("C"), beforeId: null },
+    ];
+    expect(ids(restoreNotes([note("A")], removed))).toBe("ABC");
+  });
+
+  it("does not duplicate a note that is already back", () => {
+    expect(ids(restoreNotes([note("A")], [{ note: note("A"), beforeId: null }]))).toBe("A");
   });
 });
 

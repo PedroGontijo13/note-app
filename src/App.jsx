@@ -2,32 +2,68 @@ import { useEffect, useRef, useState } from "react";
 import Note from "./components/Note";
 import NoteEditor from "./components/NoteEditor";
 import Search from "./components/Search";
-import { createNote, filterNotes, loadNotes, saveNotes, starterNotes } from "./lib/notes";
+import {
+  STORAGE_KEY,
+  createNote,
+  filterNotes,
+  getStorage,
+  loadNotes,
+  restoreNotes,
+  saveNotes,
+  starterNotes,
+} from "./lib/notes";
 
 const UNDO_WINDOW = 6000;
+const storage = getStorage();
 
 const App = () => {
-  const [notes, setNotes] = useState(() => loadNotes(window.localStorage) ?? starterNotes());
+  const [notes, setNotes] = useState(() => (storage && loadNotes(storage)) ?? starterNotes());
   const [searchTerm, setSearchTerm] = useState("");
-  const [saved, setSaved] = useState(true);
+  const [saved, setSaved] = useState(storage !== null);
   const [freshId, setFreshId] = useState(null);
-  const [removed, setRemoved] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [removed, setRemoved] = useState([]);
   const undoTimer = useRef(null);
+  // Set by user actions only, so opening the app never rewrites what is stored
+  // and notes arriving from another tab are not written straight back.
+  const dirty = useRef(false);
 
   useEffect(() => {
-    setSaved(saveNotes(window.localStorage, notes));
+    if (!dirty.current) return;
+    dirty.current = false;
+    setSaved(storage !== null && saveNotes(storage, notes));
   }, [notes]);
+
+  // Another tab changed the notes: show its version instead of overwriting it.
+  useEffect(() => {
+    if (!storage) return;
+    const sync = (event) => {
+      if (event.key !== STORAGE_KEY) return;
+      const latest = loadNotes(storage);
+      if (latest) setNotes(latest);
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
 
   useEffect(() => () => clearTimeout(undoTimer.current), []);
 
+  const change = (update) => {
+    dirty.current = true;
+    setNotes(update);
+  };
+
   const addNote = (text, color) => {
     const note = createNote(text, color);
-    setNotes((current) => [note, ...current]);
+    change((current) => [note, ...current]);
+    // A new note must be visible even if it does not match the current search.
+    setSearchTerm("");
     setFreshId(note.id);
+    setTimeout(() => setFreshId((id) => (id === note.id ? null : id)), 400);
   };
 
   const updateNote = (id, text, color) => {
-    setNotes((current) =>
+    change((current) =>
       current.map((note) =>
         note.id === id && (note.text !== text.trim() || note.color !== color)
           ? { ...note, text: text.trim(), color, updatedAt: Date.now() }
@@ -39,24 +75,24 @@ const App = () => {
   const deleteNote = (id) => {
     const index = notes.findIndex((note) => note.id === id);
     if (index === -1) return;
-    setRemoved({ note: notes[index], index });
-    setNotes((current) => current.filter((note) => note.id !== id));
+    const entry = { note: notes[index], beforeId: notes[index + 1]?.id ?? null };
+    setRemoved((current) => [...current, entry]);
+    change((current) => current.filter((note) => note.id !== id));
+    if (editingId === id) setEditingId(null);
     clearTimeout(undoTimer.current);
-    undoTimer.current = setTimeout(() => setRemoved(null), UNDO_WINDOW);
+    undoTimer.current = setTimeout(() => setRemoved([]), UNDO_WINDOW);
   };
 
   const undoDelete = () => {
-    if (!removed) return;
+    if (removed.length === 0) return;
     clearTimeout(undoTimer.current);
-    setNotes((current) => {
-      const next = [...current];
-      next.splice(Math.min(removed.index, next.length), 0, removed.note);
-      return next;
-    });
-    setRemoved(null);
+    change((current) => restoreNotes(current, removed));
+    setRemoved([]);
   };
 
-  const visible = filterNotes(notes, searchTerm);
+  const matching = filterNotes(notes, searchTerm);
+  // A note being edited stays on the board even if the search stops matching it.
+  const visible = notes.filter((note) => note.id === editingId || matching.includes(note));
   const searching = searchTerm.trim().length > 0;
   const plural = (count) => `${count} ${count === 1 ? "note" : "notes"}`;
 
@@ -66,7 +102,7 @@ const App = () => {
         <div>
           <h1>Note App</h1>
           <p className="board-count" aria-live="polite">
-            {searching ? `${visible.length} of ${plural(notes.length)}` : plural(notes.length)}
+            {searching ? `${matching.length} of ${plural(notes.length)}` : plural(notes.length)}
           </p>
         </div>
         <Search value={searchTerm} onChange={setSearchTerm} />
@@ -88,6 +124,8 @@ const App = () => {
               key={note.id}
               note={note}
               searchValue={searchTerm}
+              editing={note.id === editingId}
+              onEdit={setEditingId}
               onUpdate={updateNote}
               onDelete={deleteNote}
               isNew={note.id === freshId}
@@ -95,7 +133,7 @@ const App = () => {
           ))}
         </ul>
 
-        {searching && visible.length === 0 && (
+        {searching && matching.length === 0 && (
           <div className="empty">
             <p>No notes match “{searchTerm.trim()}”.</p>
             <button type="button" className="ghost-button" onClick={() => setSearchTerm("")}>
@@ -110,9 +148,9 @@ const App = () => {
       </main>
 
       <div className="toast-region" role="status">
-        {removed && (
+        {removed.length > 0 && (
           <div className="toast">
-            Note deleted
+            {removed.length === 1 ? "Note deleted" : `${removed.length} notes deleted`}
             <button type="button" onClick={undoDelete}>
               Undo
             </button>

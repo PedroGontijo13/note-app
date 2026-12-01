@@ -1,5 +1,6 @@
 export const CHARACTER_LIMIT = 200;
 export const STORAGE_KEY = "note-app:notes";
+export const BACKUP_KEY = "note-app:notes:unreadable";
 
 export const COLORS = [
   { id: "yellow", label: "Yellow" },
@@ -35,13 +36,37 @@ export function starterNotes(now = Date.now()) {
   ];
 }
 
+// The largest timestamp a Date can represent; beyond it toISOString() throws.
+const MAX_TIME = 8.64e15;
+const isTime = (value) => Number.isFinite(value) && Math.abs(value) <= MAX_TIME;
+
 function isNote(value) {
   return (
     value &&
     typeof value.id === "string" &&
     typeof value.text === "string" &&
-    typeof value.createdAt === "number"
+    isTime(value.createdAt)
   );
+}
+
+/** The browser's storage, or null when the browser blocks access to it. */
+export function getStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function parseNotes(raw) {
+  const saved = JSON.parse(raw);
+  if (!Array.isArray(saved?.notes)) return null;
+  return saved.notes.filter(isNote).map((note) => ({
+    ...note,
+    text: note.text.slice(0, CHARACTER_LIMIT),
+    color: COLOR_IDS.has(note.color) ? note.color : "yellow",
+    updatedAt: isTime(note.updatedAt) ? note.updatedAt : note.createdAt,
+  }));
 }
 
 /** Returns the saved notes, or null when nothing usable has been saved yet. */
@@ -49,15 +74,17 @@ export function loadNotes(storage) {
   try {
     const raw = storage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const saved = JSON.parse(raw);
-    if (!Array.isArray(saved?.notes)) return null;
-    return saved.notes.filter(isNote).map((note) => ({
-      ...note,
-      text: note.text.slice(0, CHARACTER_LIMIT),
-      color: COLOR_IDS.has(note.color) ? note.color : "yellow",
-      updatedAt: typeof note.updatedAt === "number" ? note.updatedAt : note.createdAt,
-    }));
-  } catch {
+    const notes = parseNotes(raw);
+    // Something is stored but cannot be read: keep a copy before it is replaced.
+    if (!notes) storage.setItem(BACKUP_KEY, raw);
+    return notes;
+  } catch (error) {
+    try {
+      const raw = storage.getItem(STORAGE_KEY);
+      if (raw && error instanceof SyntaxError) storage.setItem(BACKUP_KEY, raw);
+    } catch {
+      // Storage is unavailable; there is nothing to back up.
+    }
     return null;
   }
 }
@@ -80,21 +107,34 @@ export function filterNotes(notes, term) {
 
 /** Splits text into plain and matching pieces so matches can be highlighted. */
 export function highlightParts(text, term) {
-  const query = term.trim().toLowerCase();
+  const query = term.trim();
   if (!query) return [{ text, match: false }];
 
+  // Matching on the original string keeps offsets right for letters whose
+  // lowercase form has a different length (such as "İ").
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   const parts = [];
-  const lower = text.toLowerCase();
   let from = 0;
-  let at = lower.indexOf(query);
-  while (at !== -1) {
-    if (at > from) parts.push({ text: text.slice(from, at), match: false });
-    parts.push({ text: text.slice(at, at + query.length), match: true });
-    from = at + query.length;
-    at = lower.indexOf(query, from);
+  for (const found of text.matchAll(pattern)) {
+    if (found.index > from) parts.push({ text: text.slice(from, found.index), match: false });
+    parts.push({ text: found[0], match: true });
+    from = found.index + found[0].length;
   }
   if (from < text.length) parts.push({ text: text.slice(from), match: false });
-  return parts;
+  return parts.length > 0 ? parts : [{ text, match: false }];
+}
+
+/** Puts deleted notes back where they were, even if the list changed since. */
+export function restoreNotes(notes, removed) {
+  const next = [...notes];
+  // Last deleted goes back first, so each note finds the neighbour it had.
+  for (const { note, beforeId } of [...removed].reverse()) {
+    if (next.some((item) => item.id === note.id)) continue;
+    const at = beforeId ? next.findIndex((item) => item.id === beforeId) : -1;
+    if (at === -1) next.push(note);
+    else next.splice(at, 0, note);
+  }
+  return next;
 }
 
 const sameDay = (a, b) =>

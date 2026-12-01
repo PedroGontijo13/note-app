@@ -1,10 +1,8 @@
-import { useState } from "react";
 import NoteEditor from "./NoteEditor";
 import { PencilIcon, TrashIcon } from "./Icons";
 import { formatNoteDate, highlightParts, tiltFor } from "../lib/notes";
 
-const Note = ({ note, searchValue, onUpdate, onDelete, isNew }) => {
-  const [editing, setEditing] = useState(false);
+const Note = ({ note, searchValue, editing, onEdit, onUpdate, onDelete, isNew }) => {
   const preview = note.text.length > 30 ? `${note.text.slice(0, 30)}…` : note.text;
 
   if (editing) {
@@ -16,10 +14,10 @@ const Note = ({ note, searchValue, onUpdate, onDelete, isNew }) => {
           initialColor={note.color}
           submitLabel="Save"
           autoFocus
-          onCancel={() => setEditing(false)}
+          onCancel={() => onEdit(null)}
           onSubmit={(text, color) => {
             onUpdate(note.id, text, color);
-            setEditing(false);
+            onEdit(null);
           }}
         />
       </li>
@@ -47,7 +45,7 @@ const Note = ({ note, searchValue, onUpdate, onDelete, isNew }) => {
             </time>
           </small>
           <span className="note-actions">
-            <button type="button" className="icon-button" onClick={() => setEditing(true)} aria-label={`Edit note: ${preview}`}>
+            <button type="button" className="icon-button" onClick={() => onEdit(note.id)} aria-label={`Edit note: ${preview}`}>
               <PencilIcon />
             </button>
             <button type="button" className="icon-button" onClick={() => onDelete(note.id)} aria-label={`Delete note: ${preview}`}>
