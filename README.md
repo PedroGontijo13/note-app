@@ -1,19 +1,23 @@
 # Note App
 
-Aplicativo de notas feito com **React**: crie, pesquise e apague notas de forma rápida.
+Quadro de notas adesivas feito com **React**: escreva, pinte, pesquise e edite notas rápidas. Elas ficam salvas no navegador.
 
 🔗 **Demo:** https://note-app-wheat-one.vercel.app
 
 ## Funcionalidades
-- Criar e apagar notas
-- Busca em tempo real pelo conteúdo das notas
-- Componentes separados (`AddNote`, `NoteList`, `Note`, `Search`)
+- Criar, editar e apagar notas, com desfazer na exclusão
+- Cinco cores de papel por nota
+- Busca em tempo real com destaque do trecho encontrado
+- Notas salvas no `localStorage` (continuam lá ao voltar)
+- Data de criação ou edição em cada nota
+- `Ctrl + Enter` adiciona a nota sem sair do teclado
 
 ## Stack
-React · JavaScript · CSS · nanoid · React Icons
+React 19 · Vite · JavaScript · CSS · Vitest
 
 ## Como rodar
 ```bash
 npm install
-npm start
+npm run dev    # http://localhost:3000
+npm test       # testes da lógica das notas
 ```
